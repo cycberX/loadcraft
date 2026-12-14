@@ -1,5 +1,5 @@
 {
-  "name": "ts-load-balancer",
+  "name": "load-balancer",
   "version": "2.1.0",
   "type": "module",
   "scripts": {

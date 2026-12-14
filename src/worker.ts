@@ -178,7 +178,7 @@ class EdgeLoadBalancer {
         }));
     }
 
-    public maybeScheduleHealthCheck(ctx: ExecutionContext, now = Date.now()): void {
+    public maybeScheduleHealthCheck(ctx: any, now = Date.now()): void {
         if (now - this.lastProbeSweepAt < this.healthIntervalMs && this.lastProbeSweepAt !== 0) {
             return;
         }
@@ -644,7 +644,7 @@ class EdgeLoadBalancer {
         };
     }
 
-    public async handle(req: Request, ctx: ExecutionContext): Promise<Response> {
+    public async handle(req: Request, ctx: any): Promise<Response> {
         const now = Date.now();
         this.maybePrune(now);
         this.maybeScheduleHealthCheck(ctx, now);
@@ -669,7 +669,7 @@ class EdgeLoadBalancer {
                     api: decision.apiKey,
                     retryAfterSec: decision.retryAfterSec,
                 },
-                { status: decision.status, headers: decision.headers }
+                { status: decision.status, headers: decision.headers } as any
             );
         }
 
@@ -737,7 +737,7 @@ class EdgeLoadBalancer {
 
         return Response.json(
             { error: 'All backends unavailable', reason: lastReason },
-            { status: 503, headers: { ...decision.headers, 'cache-control': 'no-store' } }
+            { status: 503, headers: { ...decision.headers, 'cache-control': 'no-store' } as any }
         );
     }
 }
@@ -745,7 +745,7 @@ class EdgeLoadBalancer {
 let cachedBalancer: EdgeLoadBalancer | null = null;
 
 export default {
-    async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    async fetch(request: Request, env: Env, ctx: any): Promise<Response> {
         if (!cachedBalancer) {
             cachedBalancer = new EdgeLoadBalancer(env);
         }
