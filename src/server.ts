@@ -36,23 +36,62 @@ const SLOW_LATENCY_MS = Number(process.env.SLOW_LATENCY_MS ?? 800);
 const BUSY_CONNS_THRESHOLD = Number(process.env.BUSY_CONNS_THRESHOLD ?? 25);
 const FAILURE_THRESHOLD = Number(process.env.FAILURE_THRESHOLD ?? 3);
 const COOLDOWN_MS = Number(process.env.COOLDOWN_MS ?? 15_000);
-const MAX_ATTEMPTS = Number(process.env.MAX_ATTEMPTS ?? 2);
+const MAX_ATTEMPTS = Number(process.env.MAX_ATTEMPTS ?? 3);
 const EWMA_ALPHA = 0.3;
 
-const BACKENDS: BackendConfig[] = [
-  {
-    name: 'backend-1',
-    url: process.env.BACKEND_1_URL ?? 'http://127.0.0.1:4001',
-    weight: Number(process.env.BACKEND_1_WEIGHT ?? 60),
-    healthPath: process.env.BACKEND_1_HEALTH_PATH ?? '/health',
-  },
-  {
-    name: 'backend-2',
-    url: process.env.BACKEND_2_URL ?? 'http://127.0.0.1:4002',
-    weight: Number(process.env.BACKEND_2_WEIGHT ?? 40),
-    healthPath: process.env.BACKEND_2_HEALTH_PATH ?? '/health',
-  },
-];
+function parseBackends(): BackendConfig[] {
+  if (process.env.BACKENDS_JSON && process.env.BACKENDS_JSON.trim().length > 0) {
+    const parsed = JSON.parse(process.env.BACKENDS_JSON) as Array<Partial<BackendConfig>>;
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      throw new Error('BACKENDS_JSON must be a non-empty JSON array');
+    }
+    return parsed.map((item, idx) => {
+      if (!item.url || typeof item.url !== 'string') {
+        throw new Error(`BACKENDS_JSON[${idx}] is missing a valid url`);
+      }
+      return {
+        name: item.name && item.name.trim().length > 0 ? item.name.trim() : `backend-${idx + 1}`,
+        url: item.url.trim(),
+        weight: typeof item.weight === 'number' && Number.isFinite(item.weight) ? item.weight : 50,
+        healthPath:
+          item.healthPath && item.healthPath.trim().length > 0 ? item.healthPath.trim() : '/health',
+      };
+    });
+  }
+
+  if (process.env.BACKEND_URLS && process.env.BACKEND_URLS.trim().length > 0) {
+    const urls = process.env.BACKEND_URLS.split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    const weights = (process.env.BACKEND_WEIGHTS ?? '')
+      .split(',')
+      .map((w) => Number(w.trim()));
+
+    return urls.map((url, idx) => ({
+      name: `backend-${idx + 1}`,
+      url,
+      weight: Number.isFinite(weights[idx]) && weights[idx] > 0 ? weights[idx] : 50,
+      healthPath: process.env.BACKEND_HEALTH_PATH ?? '/health',
+    }));
+  }
+
+  return [
+    {
+      name: 'backend-1',
+      url: process.env.BACKEND_1_URL ?? 'http://127.0.0.1:4001',
+      weight: Number(process.env.BACKEND_1_WEIGHT ?? 60),
+      healthPath: process.env.BACKEND_1_HEALTH_PATH ?? '/health',
+    },
+    {
+      name: 'backend-2',
+      url: process.env.BACKEND_2_URL ?? 'http://127.0.0.1:4002',
+      weight: Number(process.env.BACKEND_2_WEIGHT ?? 40),
+      healthPath: process.env.BACKEND_2_HEALTH_PATH ?? '/health',
+    },
+  ];
+}
+
+const BACKENDS: BackendConfig[] = parseBackends();
 
 const nodes: BackendNode[] = BACKENDS.map((config) => ({
   config,
@@ -284,6 +323,7 @@ function getStats() {
   const now = Date.now();
   const load = getLoadSnapshot(now);
   return {
+    backendCount: nodes.length,
     load,
     backends: nodes.map((n) => {
       const status = getBackendStatus(n, now);
@@ -334,7 +374,7 @@ async function handleProxy(req: IncomingMessage, res: ServerResponse): Promise<v
   const forwardHeaders = buildForwardHeaders(req, decision.headers);
   const rawBody = !isSafeMethod ? await readRawBody(req) : undefined;
 
-  const candidates = rankBackends(nodes).slice(0, MAX_ATTEMPTS);
+  const candidates = rankBackends(nodes).slice(0, Math.min(MAX_ATTEMPTS, nodes.length));
   let lastReason = 'No upstream attempts succeeded';
 
   for (let i = 0; i < candidates.length; i += 1) {
@@ -397,7 +437,7 @@ const server = http.createServer(async (req, res) => {
   const urlPath = (req.url ?? '/').split('?')[0];
 
   if (req.method === 'GET' && urlPath === '/health') {
-    sendJson(res, 200, { status: 'ok', uptimeSec: Math.floor(process.uptime()) });
+    sendJson(res, 200, { status: 'ok', uptimeSec: Math.floor(process.uptime()), backends: nodes.length });
     return;
   }
 
@@ -503,5 +543,5 @@ server.on('close', () => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Load balancer + WebSocket proxy listening on http://localhost:${PORT}`);
+  console.log(`Load balancer + WebSocket proxy listening on http://localhost:${PORT} (${nodes.length} backends)`);
 });
